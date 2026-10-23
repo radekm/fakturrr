@@ -1,0 +1,6 @@
+{
+    "server": {
+        "address": "localhost:5000",
+        "wwwroot": "client/dist"
+    }
+}

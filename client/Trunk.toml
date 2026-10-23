@@ -1,0 +1,7 @@
+[build]
+target = "index.html"
+dist = "dist"
+
+# Při vývoji přes `trunk serve` se volání API přeposílají na běžící server.
+[[proxy]]
+backend = "http://localhost:5000/api/"

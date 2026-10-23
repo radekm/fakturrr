@@ -1,0 +1,74 @@
+# Kontroly z AGENTS.md, testy a sestavení klienta na Linuxu, Windows a macOS.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Novější běh pro stejnou větev zruší starší, který ještě běží.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Formátování a clippy stačí na jedné platformě, výsledek je všude stejný.
+  lint:
+    name: Kontroly (fmt, clippy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust stable s clippy, rustfmt a cílem WASM
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo fmt
+        run: cargo fmt --all --check
+
+      # Kompiluje i klienta pro hostitele, takže upozorní na chybějící
+      # český text k novému druhu chyby pole.
+      - name: cargo clippy (server, shared, klient pro hostitele)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo clippy (klient pro WASM)
+        run: cargo clippy -p client --target wasm32-unknown-unknown -- -D warnings
+
+  build:
+    name: Build a testy (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust stable s cílem WASM
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Hotová binárka místo `cargo install trunk` (to trvá desítky minut).
+      - name: Trunk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.0
+
+      # Včetně klienta (unit testy, které nepotřebují prohlížeč).
+      - name: cargo test
+        run: cargo test --workspace
+
+      - name: Sestavení klienta (trunk build --release)
+        working-directory: client
+        run: trunk build --release
