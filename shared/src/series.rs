@@ -3,8 +3,6 @@
 //! Každá řada patří k jednomu roku (2000–2099, aby prefix čísla byl dvoumístný).
 //! Další číslo se neukládá, ale počítá z faktur v řadě a z hodnoty „začít od“.
 
-use serde::{Deserialize, Serialize};
-
 use crate::{
     number::InvoiceNumber,
     validation::{Field, FieldError, FieldErrorKind, ValidationErrors},
@@ -19,14 +17,14 @@ pub const MAX_YEAR: i32 = 2099;
 pub const MAX_START_FROM: u32 = 99_999_999;
 
 /// Vstup pro založení nebo úpravu řady.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NumberSeriesInput {
     pub year: i32,
     pub start_from: u32,
 }
 
 /// Uložená řada včetně odvozených údajů.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NumberSeries {
     pub id: i64,
     pub year: i32,
@@ -234,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn series_json_contains_next_number() {
+    fn next_number_follows_start_from() {
         let series = NumberSeries {
             id: 1,
             year: 2026,
@@ -243,9 +241,6 @@ mod tests {
             last_seq: None,
             next_number: InvoiceNumber::new(2026, 15),
         };
-        let json = serde_json::to_value(series).unwrap();
-        assert_eq!(json["next_number"]["year"], 2026);
-        assert_eq!(json["next_number"]["seq"], 15);
         assert!(!series.has_invoices());
 
         let used = NumberSeries {

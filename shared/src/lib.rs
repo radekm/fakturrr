@@ -1,7 +1,5 @@
-//! Typy a logika sdílené mezi serverem a klientem.
-//!
-//! Crate se kompiluje pro server i pro WASM, proto nesmí záviset na ničem,
-//! co v prohlížeči nefunguje.
+//! Datové typy a logika bez databáze a bez uživatelského rozhraní:
+//! validace, výpočty, české formátování, číslování faktur.
 
 pub mod bank;
 pub mod calc;

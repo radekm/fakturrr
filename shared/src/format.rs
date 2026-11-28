@@ -1,4 +1,4 @@
-//! České zobrazení čísel, částek a dat (klient, později i PDF).
+//! České zobrazení čísel, částek a dat (aplikace i PDF).
 //!
 //! Desetinná čárka, tisíce oddělené nezlomitelnou mezerou: `12 345,50 Kč`.
 

@@ -2,14 +2,13 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
-
-/// Číslo faktury: rok vystavení a pořadové číslo v rámci roku.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+/// Číslo faktury: rok číselné řady a pořadové číslo v řadě. Rok řady se
+/// nemusí shodovat s rokem data vystavení (lednová faktura v řadě minulého roku).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct InvoiceNumber {
-    /// Celý rok, např. 2026.
+    /// Celý rok číselné řady, např. 2026.
     pub year: i32,
-    /// Pořadové číslo v roce, od 1.
+    /// Pořadové číslo v řadě, od 1.
     pub seq: u32,
 }
 

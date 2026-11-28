@@ -1,7 +1,7 @@
 //! Validace faktury a převod textových polí formuláře na [`InvoiceInput`].
 //!
-//! Server ověřuje hotový vstup ([`InvoiceInput::validate`]), klient převádí
-//! textová pole formuláře ([`InvoiceInput::from_form`]). Obě cesty používají
+//! Při uložení se ověřuje hotový vstup ([`InvoiceInput::validate`]), formulář
+//! převádí textová pole ([`InvoiceInput::from_form`]). Obě cesty používají
 //! stejné kontroly jednotlivých polí, takže dávají stejné chyby ve stejném pořadí.
 
 use std::str::FromStr;
@@ -11,7 +11,7 @@ use time::Date;
 
 use crate::{
     calc,
-    model::{Currency, DATE_FORMAT, InvoiceInput, InvoiceItem},
+    model::{Currency, InvoiceInput, InvoiceItem},
     validation::{Field, FieldError, FieldErrorKind, ItemField, ValidationErrors, into_result},
 };
 
@@ -46,15 +46,15 @@ pub struct ItemForm {
     pub vat_rate: String,
 }
 
-/// Hodnoty formuláře faktury. Data jsou ve tvaru `RRRR-MM-DD`
-/// (hodnota `<input type="date">`), prázdný text = nevyplněno.
+/// Hodnoty formuláře faktury. Čísla jsou text, jak je uživatel napsal,
+/// data vybraná v kalendáři (`None` = nevyplněno).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InvoiceForm {
     pub series_id: Option<i64>,
     pub customer_id: Option<i64>,
-    pub issue_date: String,
-    pub taxable_date: String,
-    pub due_date: String,
+    pub issue_date: Option<Date>,
+    pub taxable_date: Option<Date>,
+    pub due_date: Option<Date>,
     pub currency: Currency,
     pub items: Vec<ItemForm>,
 }
@@ -94,18 +94,9 @@ pub fn parse_decimal(value: &str) -> Result<Decimal, FieldErrorKind> {
         .map_err(|_| FieldErrorKind::NumberTooLarge)
 }
 
-/// Datum z hodnoty `<input type="date">`.
-pub fn parse_date(value: &str) -> Result<Date, FieldErrorKind> {
-    let value = value.trim();
-    if value.is_empty() {
-        return Err(FieldErrorKind::Required);
-    }
-    Date::parse(value, DATE_FORMAT).map_err(|_| FieldErrorKind::InvalidDate)
-}
-
-/// Datum jako hodnota `<input type="date">`.
-pub fn format_date_input(date: Date) -> String {
-    date.format(DATE_FORMAT).unwrap_or_default()
+/// Vyplněné datum, jinak chyba „povinné“.
+fn required_date(date: Option<Date>) -> Result<Date, FieldErrorKind> {
+    date.ok_or(FieldErrorKind::Required)
 }
 
 /// Kontrola velikosti a počtu desetinných míst.
@@ -203,7 +194,7 @@ impl InvoiceInput {
 
     /// Ověří fakturu. Volá se na výsledek [`InvoiceInput::normalized`].
     ///
-    /// Existenci řady a odběratele ověřuje server sám.
+    /// Existenci řady a odběratele ověřuje `backend` při uložení.
     pub fn validate(&self, rules: InvoiceRules) -> Result<(), ValidationErrors> {
         let mut errors = Errors::default();
         if rules.creating {
@@ -265,15 +256,15 @@ impl InvoiceInput {
             );
         }
 
-        let issue_date = errors.take(Field::IssueDate, parse_date(&form.issue_date));
+        let issue_date = errors.take(Field::IssueDate, required_date(form.issue_date));
         let taxable_date = if rules.vat_payer {
             errors
-                .take(Field::TaxableDate, parse_date(&form.taxable_date))
+                .take(Field::TaxableDate, required_date(form.taxable_date))
                 .map(Some)
         } else {
             Some(None)
         };
-        let due_date = errors.take(Field::DueDate, parse_date(&form.due_date));
+        let due_date = errors.take(Field::DueDate, required_date(form.due_date));
         if let (Some(issue), Some(due)) = (issue_date, due_date) {
             errors.push(Field::DueDate, due_error(issue, due));
         }
@@ -426,15 +417,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn parses_dates() {
-        assert_eq!(parse_date("2026-10-23"), Ok(date!(2026 - 10 - 23)));
-        assert_eq!(parse_date(""), Err(FieldErrorKind::Required));
-        assert_eq!(parse_date("23. 10. 2026"), Err(FieldErrorKind::InvalidDate));
-        assert_eq!(parse_date("2026-02-30"), Err(FieldErrorKind::InvalidDate));
-        assert_eq!(format_date_input(date!(2026 - 01 - 05)), "2026-01-05");
-    }
-
     fn item_form(quantity: &str, unit_price: &str, vat_rate: &str) -> ItemForm {
         ItemForm {
             quantity: quantity.into(),
@@ -449,9 +431,9 @@ mod tests {
         InvoiceForm {
             series_id: Some(1),
             customer_id: Some(2),
-            issue_date: "2026-10-23".into(),
-            taxable_date: "2026-10-23".into(),
-            due_date: "2026-11-06".into(),
+            issue_date: Some(date!(2026 - 10 - 23)),
+            taxable_date: Some(date!(2026 - 10 - 23)),
+            due_date: Some(date!(2026 - 11 - 06)),
             currency: Currency::CZK,
             items: vec![item_form("10", "1 000", "21"), item_form("1", "-500", "21")],
         }
@@ -482,7 +464,7 @@ mod tests {
         assert_eq!(input.items[0].unit_price, d("1000"));
         assert_eq!(input.items[1].unit_price, d("-500"));
         assert_eq!(input.items[0].vat_rate, Some(d("21")));
-        // Výsledek převodu projde i serverovou validací.
+        // Výsledek převodu projde i validací při uložení.
         assert_eq!(input.validate(PAYER_NEW), Ok(()));
         assert_eq!(input.normalized(true), input);
     }
@@ -490,14 +472,14 @@ mod tests {
     #[test]
     fn non_payer_drops_vat_and_taxable_date() {
         let mut form = form();
-        form.taxable_date = String::new();
+        form.taxable_date = None;
         form.items[0].vat_rate = "nesmysl".into();
         let input = InvoiceInput::from_form(&form, NON_PAYER_NEW).unwrap();
         assert_eq!(input.taxable_date, None);
         assert!(input.items.iter().all(|item| item.vat_rate.is_none()));
         assert_eq!(input.validate(NON_PAYER_NEW), Ok(()));
 
-        // Server zahodí sazby a DUZP, které neplátci pošle klient.
+        // Uložení zahodí sazby a DUZP neplátce, i kdyby je formulář poslal.
         let with_vat = InvoiceInput::from_form(&self::form(), PAYER_NEW).unwrap();
         let normalized = with_vat.normalized(false);
         assert_eq!(normalized.taxable_date, None);
@@ -509,9 +491,9 @@ mod tests {
         let form = InvoiceForm {
             series_id: None,
             customer_id: None,
-            issue_date: String::new(),
-            taxable_date: "zítra".into(),
-            due_date: String::new(),
+            issue_date: None,
+            taxable_date: None,
+            due_date: None,
             currency: Currency::CZK,
             items: vec![
                 ItemForm {
@@ -537,7 +519,7 @@ mod tests {
                 (Field::Series, FieldErrorKind::Required),
                 (Field::Customer, FieldErrorKind::Required),
                 (Field::IssueDate, FieldErrorKind::Required),
-                (Field::TaxableDate, FieldErrorKind::InvalidDate),
+                (Field::TaxableDate, FieldErrorKind::Required),
                 (Field::DueDate, FieldErrorKind::Required),
                 (quantity(0), FieldErrorKind::Zero),
                 (item_field(0, ItemField::Unit), FieldErrorKind::Required),
@@ -590,13 +572,13 @@ mod tests {
     #[test]
     fn due_date_must_not_be_before_issue_date() {
         let mut form = form();
-        form.due_date = "2026-10-22".into();
+        form.due_date = Some(date!(2026 - 10 - 22));
         assert_eq!(
             kinds(InvoiceInput::from_form(&form, PAYER_NEW)),
             [(Field::DueDate, FieldErrorKind::DueBeforeIssue)]
         );
         // Splatnost v den vystavení je v pořádku.
-        form.due_date = "2026-10-23".into();
+        form.due_date = Some(date!(2026 - 10 - 23));
         assert!(InvoiceInput::from_form(&form, PAYER_NEW).is_ok());
     }
 
@@ -690,20 +672,11 @@ mod tests {
     }
 
     #[test]
-    fn item_field_errors_have_stable_json_and_messages() {
+    fn item_field_errors_have_readable_messages() {
         let error = FieldError {
             field: item_field(2, ItemField::UnitPrice),
             kind: FieldErrorKind::TooManyDecimals(4),
         };
-        let json = serde_json::to_value(error).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "field": {"item": {"index": 2, "field": "unit_price"}},
-                "kind": {"too_many_decimals": 4},
-            })
-        );
-        assert_eq!(serde_json::from_value::<FieldError>(json).unwrap(), error);
         assert_eq!(
             error.to_string(),
             "Item 3 unit price can have at most 4 decimal places"
@@ -715,10 +688,6 @@ mod tests {
             }
             .to_string(),
             "Due date must not be before issue date"
-        );
-        assert_eq!(
-            serde_json::to_value(Field::TaxableDate).unwrap(),
-            "taxable_date"
         );
     }
 }

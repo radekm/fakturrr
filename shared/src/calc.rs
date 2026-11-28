@@ -5,13 +5,11 @@
 //!   zaokrouhleno na haléře.
 //! - Částka k úhradě zůstává na haléře, na celé koruny se nezaokrouhluje.
 
-use rust_decimal::{Decimal, RoundingStrategy};
-use serde::{Deserialize, Serialize};
-
 use crate::model::InvoiceItem;
+use rust_decimal::{Decimal, RoundingStrategy};
 
 /// Jeden řádek rekapitulace DPH.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VatLine {
     /// Sazba v procentech.
     pub rate: Decimal,
@@ -20,7 +18,7 @@ pub struct VatLine {
 }
 
 /// Součty faktury.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Totals {
     /// Rekapitulace po sazbách, seřazená vzestupně podle sazby.
     /// U neplátce DPH prázdná.

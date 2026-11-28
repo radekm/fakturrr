@@ -1,12 +1,9 @@
 //! Validace vstupů: IČO, údaje dodavatele a odběratele, společné typy chyb polí.
 //!
-//! Chyby jsou strukturované, aby si je klient mohl přeložit do češtiny
-//! a zobrazit u konkrétního pole. Server je posílá v `ErrorResponse::fields`.
-//! `Display` dává anglickou hlášku pro API a logy.
+//! Chyby jsou strukturované, aby si je aplikace mohla přeložit do češtiny
+//! a zobrazit u konkrétního pole. `Display` dává anglickou hlášku pro logy.
 
 use std::fmt;
-
-use serde::{Deserialize, Serialize};
 
 use crate::{
     bank::{BankAccount, BankAccountError},
@@ -14,8 +11,7 @@ use crate::{
 };
 
 /// Důvod, proč IČO není platné.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IcoError {
     /// IČO nemá právě 8 číslic.
     Format,
@@ -59,10 +55,7 @@ pub fn validate_ico(ico: &str) -> Result<(), IcoError> {
 }
 
 /// Pole formulářů (Moje údaje, odběratel, číselná řada, faktura).
-/// V JSON jako název pole (`postal_code`…), pole položky jako
-/// `{"item": {"index": 0, "field": "quantity"}}`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Field {
     Name,
     Street,
@@ -94,8 +87,7 @@ pub enum Field {
 }
 
 /// Pole položky faktury.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ItemField {
     Quantity,
     Unit,
@@ -145,8 +137,7 @@ impl fmt::Display for Field {
 }
 
 /// Co je s polem špatně.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldErrorKind {
     /// Povinné pole je prázdné.
     Required,
@@ -170,18 +161,18 @@ pub enum FieldErrorKind {
     Zero,
     /// Sazba DPH není 0–100 %.
     VatRateOutOfRange,
-    /// Text není platné datum.
-    InvalidDate,
     /// Splatnost je dřív než datum vystavení.
     DueBeforeIssue,
     /// Faktura nemá žádnou položku.
     NoItems,
     /// Vybraný záznam (číselná řada, odběratel) neexistuje.
     NotFound,
+    /// DIČ dodavatele nemá tvar `CZ` + 8 až 10 číslic.
+    DicFormat,
 }
 
 /// Chyba jednoho pole.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldError {
     pub field: Field,
     pub kind: FieldErrorKind,
@@ -207,10 +198,10 @@ impl fmt::Display for FieldError {
             FieldErrorKind::NumberTooLarge => write!(f, "{label} is too large"),
             FieldErrorKind::Zero => write!(f, "{label} must not be zero"),
             FieldErrorKind::VatRateOutOfRange => write!(f, "{label} must be between 0 and 100"),
-            FieldErrorKind::InvalidDate => write!(f, "{label} is not a valid date"),
             FieldErrorKind::DueBeforeIssue => write!(f, "{label} must not be before issue date"),
             FieldErrorKind::NoItems => write!(f, "{label}: invoice must have at least one item"),
             FieldErrorKind::NotFound => write!(f, "{label} does not exist"),
+            FieldErrorKind::DicFormat => write!(f, "{label} must be CZ followed by 8 to 10 digits"),
         }
     }
 }
@@ -248,19 +239,61 @@ fn normalize_dic(dic: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
+/// DIČ dodavatele bez mezer a velkými písmeny (`cz 8001011234` → `CZ8001011234`),
+/// prázdné je `None`.
+fn normalize_supplier_dic(dic: Option<&str>) -> Option<String> {
+    dic.map(|dic| {
+        dic.chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_uppercase()
+    })
+    .filter(|dic| !dic.is_empty())
+}
+
+/// Tvar českého DIČ: `CZ` + 8 až 10 číslic (8 u firem, 9–10 u fyzických osob).
+/// Kontrolní součet se neověřuje.
+pub fn is_czech_dic(dic: &str) -> bool {
+    dic.strip_prefix("CZ").is_some_and(|digits| {
+        (8..=10).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
 /// IČO bez mezer (i uvnitř, např. `270 82 440`).
 fn normalize_ico(ico: &str) -> String {
     ico.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-/// Kontrola polí společných dodavateli i odběrateli: jméno, adresa a IČO.
+/// Vyplněné IČO bez mezer, prázdné je `None`.
+fn normalize_optional_ico(ico: Option<&str>) -> Option<String> {
+    ico.map(normalize_ico).filter(|ico| !ico.is_empty())
+}
+
+/// Kontrola IČO. Prázdné je chyba jen u povinného IČO.
+fn check_ico(errors: &mut Vec<FieldError>, ico: &str, required: bool) {
+    let kind = if ico.trim().is_empty() {
+        if !required {
+            return;
+        }
+        FieldErrorKind::Required
+    } else if let Err(err) = validate_ico(ico) {
+        FieldErrorKind::Ico(err)
+    } else {
+        return;
+    };
+    errors.push(FieldError {
+        field: Field::Ico,
+        kind,
+    });
+}
+
+/// Kontrola polí společných dodavateli i odběrateli: jméno a adresa.
 fn validate_party(
     errors: &mut Vec<FieldError>,
     name: &str,
     street: &str,
     city: &str,
     postal_code: &str,
-    ico: &str,
 ) {
     let mut push = |field, kind| errors.push(FieldError { field, kind });
 
@@ -275,12 +308,6 @@ fn validate_party(
             push(field, FieldErrorKind::Required);
         }
     }
-
-    if ico.trim().is_empty() {
-        push(Field::Ico, FieldErrorKind::Required);
-    } else if let Err(err) = validate_ico(ico) {
-        push(Field::Ico, FieldErrorKind::Ico(err));
-    }
 }
 
 pub(crate) fn into_result(errors: Vec<FieldError>) -> Result<(), ValidationErrors> {
@@ -292,8 +319,9 @@ pub(crate) fn into_result(errors: Vec<FieldError>) -> Result<(), ValidationError
 }
 
 impl Supplier {
-    /// Vyčistí vstup z formuláře: ořízne mezery, z IČO odstraní mezery uvnitř,
-    /// prázdné DIČ nahradí `None` a platné číslo účtu převede na kanonický tvar.
+    /// Vyčistí vstup z formuláře: ořízne mezery, z IČO a DIČ odstraní mezery
+    /// uvnitř, DIČ převede na velká písmena, prázdné DIČ nahradí `None`
+    /// a platné číslo účtu převede na kanonický tvar.
     pub fn normalized(&self) -> Supplier {
         let bank_account = match self.bank_account.parse::<BankAccount>() {
             Ok(account) => account.to_string(),
@@ -306,7 +334,7 @@ impl Supplier {
             city: self.city.trim().to_string(),
             postal_code: self.postal_code.trim().to_string(),
             ico: normalize_ico(&self.ico),
-            dic: normalize_dic(self.dic.as_deref()),
+            dic: normalize_supplier_dic(self.dic.as_deref()),
             vat_payer: self.vat_payer,
             bank_account,
             registry_note: self.registry_note.trim().to_string(),
@@ -322,8 +350,27 @@ impl Supplier {
             &self.street,
             &self.city,
             &self.postal_code,
-            &self.ico,
         );
+        check_ico(&mut errors, &self.ico, true);
+
+        // Plátce DPH musí mít na daňovém dokladu DIČ. Vyplněné DIČ musí mít
+        // český tvar i u neplátce (např. identifikovaná osoba).
+        match self
+            .dic
+            .as_deref()
+            .map(str::trim)
+            .filter(|dic| !dic.is_empty())
+        {
+            None if self.vat_payer => errors.push(FieldError {
+                field: Field::Dic,
+                kind: FieldErrorKind::Required,
+            }),
+            Some(dic) if !is_czech_dic(dic) => errors.push(FieldError {
+                field: Field::Dic,
+                kind: FieldErrorKind::DicFormat,
+            }),
+            _ => {}
+        }
 
         if self.bank_account.trim().is_empty() {
             errors.push(FieldError {
@@ -356,12 +403,13 @@ impl CustomerData {
             street: self.street.trim().to_string(),
             city: self.city.trim().to_string(),
             postal_code: self.postal_code.trim().to_string(),
-            ico: normalize_ico(&self.ico),
+            ico: normalize_optional_ico(self.ico.as_deref()),
             dic: normalize_dic(self.dic.as_deref()),
         }
     }
 
-    /// Ověří údaje: název, adresa a IČO jsou povinné, IČO musí projít kontrolou.
+    /// Ověří údaje: název a adresa jsou povinné. IČO je nepovinné (zahraniční
+    /// odběratel, soukromá osoba), vyplněné musí projít kontrolou.
     /// Volá se na výsledek [`CustomerData::normalized`].
     pub fn validate(&self) -> Result<(), ValidationErrors> {
         let mut errors = Vec::new();
@@ -371,8 +419,8 @@ impl CustomerData {
             &self.street,
             &self.city,
             &self.postal_code,
-            &self.ico,
         );
+        check_ico(&mut errors, self.ico.as_deref().unwrap_or(""), false);
         into_result(errors)
     }
 }
@@ -432,6 +480,64 @@ mod tests {
     }
 
     #[test]
+    fn checks_supplier_dic() {
+        let with_dic = |vat_payer: bool, dic: Option<&str>| {
+            Supplier {
+                vat_payer,
+                dic: dic.map(Into::into),
+                ..valid_supplier()
+            }
+            .normalized()
+            .validate()
+            .err()
+            .and_then(|errors| errors.get(Field::Dic).map(|err| err.kind))
+        };
+
+        // Neplátce DIČ mít nemusí, plátce ano.
+        assert_eq!(with_dic(false, None), None);
+        assert_eq!(with_dic(false, Some("  ")), None);
+        assert_eq!(with_dic(true, None), Some(FieldErrorKind::Required));
+        assert_eq!(with_dic(true, Some(" ")), Some(FieldErrorKind::Required));
+
+        // CZ + 8 až 10 číslic, mezery a malá písmena se vyčistí.
+        for dic in [
+            "CZ27082440",
+            "CZ800101123",
+            "CZ8001011234",
+            "cz 8001 011 234",
+        ] {
+            assert_eq!(with_dic(true, Some(dic)), None, "{dic}");
+        }
+        for dic in [
+            "8001011234",
+            "CZ1234567",
+            "CZ12345678901",
+            "CZ12345678a",
+            "SK2020123456",
+            "nesmysl",
+        ] {
+            assert_eq!(
+                with_dic(true, Some(dic)),
+                Some(FieldErrorKind::DicFormat),
+                "{dic}"
+            );
+            // Tvar se kontroluje i u neplátce, když DIČ vyplní.
+            assert_eq!(
+                with_dic(false, Some(dic)),
+                Some(FieldErrorKind::DicFormat),
+                "{dic}"
+            );
+        }
+
+        let normalized = Supplier {
+            dic: Some(" cz 8001 011 234 ".into()),
+            ..valid_supplier()
+        }
+        .normalized();
+        assert_eq!(normalized.dic.as_deref(), Some("CZ8001011234"));
+    }
+
+    #[test]
     fn normalizes_input() {
         let input = Supplier {
             name: "  Jan Novák ".into(),
@@ -485,6 +591,7 @@ mod tests {
                 Field::City,
                 Field::PostalCode,
                 Field::Ico,
+                Field::Dic,
                 Field::BankAccount,
                 Field::RegistryNote,
             ]
@@ -499,7 +606,11 @@ mod tests {
                 BankAccountError::NumberChecksum
             ))
         );
-        assert_eq!(errors.get(Field::Dic), None);
+        // Plátce DPH bez DIČ.
+        assert_eq!(
+            errors.get(Field::Dic).map(|err| err.kind),
+            Some(FieldErrorKind::Required)
+        );
     }
 
     #[test]
@@ -531,7 +642,7 @@ mod tests {
             street: "Jankovcova 1522/53".into(),
             city: "Praha 7".into(),
             postal_code: "170 00".into(),
-            ico: "27082440".into(),
+            ico: Some("27082440".into()),
             dic: Some("CZ27082440".into()),
         }
     }
@@ -553,7 +664,7 @@ mod tests {
             street: " Jankovcova 1522/53 ".into(),
             city: "Praha 7 ".into(),
             postal_code: " 170 00".into(),
-            ico: "270 824 40".into(),
+            ico: Some("270 824 40".into()),
             dic: Some(" CZ27082440 ".into()),
         };
         assert_eq!(input.normalized(), valid_customer());
@@ -562,6 +673,32 @@ mod tests {
             ..valid_customer()
         };
         assert_eq!(empty_dic.normalized().dic, None);
+        let empty_ico = CustomerData {
+            ico: Some(" ".into()),
+            ..valid_customer()
+        };
+        assert_eq!(empty_ico.normalized().ico, None);
+    }
+
+    #[test]
+    fn customer_ico_is_optional_but_checked_when_filled() {
+        let without_ico = CustomerData {
+            ico: None,
+            dic: Some("DE123456789".into()),
+            ..valid_customer()
+        };
+        assert_eq!(without_ico.validate(), Ok(()));
+        let wrong = CustomerData {
+            ico: Some("27082441".into()),
+            ..valid_customer()
+        };
+        assert_eq!(
+            wrong.validate().unwrap_err().0,
+            [FieldError {
+                field: Field::Ico,
+                kind: FieldErrorKind::Ico(IcoError::Checksum)
+            }]
+        );
     }
 
     #[test]
@@ -571,7 +708,7 @@ mod tests {
             street: " ".into(),
             city: "Praha".into(),
             postal_code: String::new(),
-            ico: "2708244".into(),
+            ico: Some("2708244".into()),
             dic: None,
         };
         assert_eq!(
@@ -595,35 +732,6 @@ mod tests {
                 },
             ]
         );
-    }
-
-    #[test]
-    fn field_errors_have_stable_json() {
-        let errors = vec![
-            FieldError {
-                field: Field::PostalCode,
-                kind: FieldErrorKind::Required,
-            },
-            FieldError {
-                field: Field::Ico,
-                kind: FieldErrorKind::Ico(IcoError::Checksum),
-            },
-            FieldError {
-                field: Field::BankAccount,
-                kind: FieldErrorKind::BankAccount(BankAccountError::NumberChecksum),
-            },
-        ];
-        let json = serde_json::to_value(&errors).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!([
-                {"field": "postal_code", "kind": "required"},
-                {"field": "ico", "kind": {"ico": "checksum"}},
-                {"field": "bank_account", "kind": {"bank_account": "number_checksum"}},
-            ])
-        );
-        let back: Vec<FieldError> = serde_json::from_value(json).unwrap();
-        assert_eq!(back, errors);
     }
 
     #[test]

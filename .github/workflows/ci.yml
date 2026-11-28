@@ -1,4 +1,4 @@
-# Kontroly z AGENTS.md, testy a sestavení klienta na Linuxu, Windows a macOS.
+# Kontroly z AGENTS.md a testy (včetně sestavení aplikace) na Linuxu, Windows a macOS.
 name: CI
 
 on:
@@ -23,9 +23,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Rust stable s clippy, rustfmt a cílem WASM
+      - name: Rust stable s clippy a rustfmt
         run: |
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
           rustup default stable
 
       - uses: Swatinem/rust-cache@v2
@@ -33,13 +33,8 @@ jobs:
       - name: cargo fmt
         run: cargo fmt --all --check
 
-      # Kompiluje i klienta pro hostitele, takže upozorní na chybějící
-      # český text k novému druhu chyby pole.
-      - name: cargo clippy (server, shared, klient pro hostitele)
+      - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: cargo clippy (klient pro WASM)
-        run: cargo clippy -p client --target wasm32-unknown-unknown -- -D warnings
 
   build:
     name: Build a testy (${{ matrix.os }})
@@ -51,24 +46,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Rust stable s cílem WASM
+      - name: Rust stable
         shell: bash
         run: |
-          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup toolchain install stable --profile minimal
           rustup default stable
 
       - uses: Swatinem/rust-cache@v2
 
-      # Hotová binárka místo `cargo install trunk` (to trvá desítky minut).
-      - name: Trunk
-        uses: taiki-e/install-action@v2
-        with:
-          tool: trunk@0.22.0
-
-      # Včetně klienta (unit testy, které nepotřebují prohlížeč).
+      # Sestaví i spustitelný soubor aplikace. Testy UI běží bez okna
+      # (egui_kittest), snímky obrazovky se nedělají. Release sestavení vedle
+      # ladicího se na runner nevejde (dojde disk).
       - name: cargo test
         run: cargo test --workspace
-
-      - name: Sestavení klienta (trunk build --release)
-        working-directory: client
-        run: trunk build --release

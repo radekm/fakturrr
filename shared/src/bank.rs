@@ -8,8 +8,6 @@
 
 use std::{fmt, str::FromStr};
 
-use serde::{Deserialize, Serialize};
-
 /// Váhy pro kontrolu modulo 11 předčíslí (zarovnaného na 6 číslic).
 const PREFIX_WEIGHTS: [u32; 6] = [10, 5, 8, 4, 2, 1];
 /// Váhy pro kontrolu modulo 11 základní části (zarovnané na 10 číslic).
@@ -27,8 +25,7 @@ pub struct BankAccount {
 }
 
 /// Důvod, proč číslo účtu není platné.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BankAccountError {
     /// Chybí `/` s kódem banky nebo je tvar jinak nečitelný.
     Format,

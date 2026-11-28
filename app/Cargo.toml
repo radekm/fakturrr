@@ -1,0 +1,29 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "fakturrr"
+path = "src/main.rs"
+
+[dependencies]
+shared.workspace = true
+backend.workspace = true
+
+anyhow.workspace = true
+time.workspace = true
+rust_decimal.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+sqlx.workspace = true
+eframe.workspace = true
+rfd.workspace = true
+open.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
+# Falešný ARES v testech.
+backend = { workspace = true, features = ["test-support"] }

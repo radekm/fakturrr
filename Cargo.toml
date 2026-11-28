@@ -1,8 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["shared", "server", "client"]
-# Klient se kompiluje jen pro WASM (přes Trunk), proto není ve výchozích členech.
-default-members = ["shared", "server"]
+members = ["shared", "backend", "app"]
+
+# Závislosti bez ladicích informací: sestavení s eframe a typst je jinak
+# obrovské (desítky GB) a na CI dojde disk. Vlastní kód je ladí dál.
+[profile.dev.package."*"]
+debug = false
 
 [workspace.package]
 version = "0.1.0"
@@ -12,34 +15,35 @@ publish = false
 
 [workspace.dependencies]
 shared = { path = "shared" }
+backend = { path = "backend" }
 
 anyhow = "1.0.104"
-time = { version = "0.3.55", default-features = false, features = ["formatting", "parsing", "macros", "serde", "wasm-bindgen"] }
+# local-offset: dnešní datum podle místního času.
+time = { version = "0.3.55", default-features = false, features = ["macros", "local-offset"] }
 serde = { version = "1.0.229", default-features = false, features = ["derive", "std"] }
 serde_json = "1.0.151"
-rust_decimal = { version = "1.43.0", default-features = false, features = ["std", "serde-with-str"] }
+rust_decimal = { version = "1.43.0", default-features = false, features = ["std"] }
 
-# Server
+# Data a logika (backend)
 tokio = { version = "1.53.2", default-features = false, features = ["rt-multi-thread", "net", "macros", "time", "sync"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["json"] }
 tracing-appender = "0.2.5"
-axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query", "tracing"] }
-tower-http = { version = "0.7.1", features = ["fs", "trace"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "form"] }
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "migrate", "time", "rust_decimal"] }
-# Písmo (Fira Sans) je v server/assets/fonts a vkládá se přes include_bytes!.
+# Písmo (Fira Sans) je v backend/assets/fonts a vkládá se přes include_bytes!.
 typst-as-lib = "0.17.0"
 # typst-as-lib vrací jen vysázený dokument, PDF z něj dělá typst-pdf (stejná verze jako typst).
 typst-pdf = "0.15.1"
 qrcode2 = { version = "0.18.0", default-features = false, features = ["std", "svg"] }
-# Jen pro testy serveru: volání routeru bez spouštění HTTP serveru.
-tower = { version = "0.5.3", default-features = false, features = ["util"] }
+# Jen pro testy: falešný ARES na náhodném portu.
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 
-# Client
-console_error_panic_hook = "0.1.7"
-leptos = { version = "0.8.20", default-features = false, features = ["csr"] }
-leptos_router = "0.8.17"
-web-sys = { version = "0.3.103", default-features = true, features = ["HtmlOptionsCollection", "HtmlSelectElement", "BlobPropertyBag"] }
-gloo-net = { version = "0.7.0", default-features = false, features = ["http", "json"] }
-gloo-timers = { version = "0.4.0", default-features = false, features = ["futures"] }
+# Desktopová aplikace
+eframe = "0.37.0"
+# Systémový dialog pro uložení PDF.
+rfd = "0.18.0"
+# Otevření uloženého PDF ve výchozím programu.
+open = "5.4.5"
+# Jen pro testy aplikace (ovládání přes strom přístupnosti, vykreslení snímků).
+egui_kittest = { version = "0.37.0", features = ["wgpu"] }
